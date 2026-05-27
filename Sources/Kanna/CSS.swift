@@ -104,7 +104,7 @@ public enum CSS {
 }
 
 private let lock = NSLock()
-#if swift(>=5.9)
+#if swift(>=5.10)
 nonisolated(unsafe) private var regexDict: [String: AKRegularExpression] = [:]
 #else
 private var regexDict: [String: AKRegularExpression] = [:]
