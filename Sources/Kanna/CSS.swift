@@ -303,7 +303,7 @@ private func getAttribute(_ str: inout String, skip: Bool = true) -> String? {
                                          substringWithRangeAtIndex(sub, str: one, at: 3))
 
                 let nthFunc = (nth == "nth-child") ? nth_child : nth_last_child
-                let a: Int = (arg1 == "-") ? -1 : Int(arg1) ?? 0
+                let a: Int = (arg1 == "-") ? -1 : (arg1.isEmpty ? 1 : Int(arg1) ?? 0)
                 let b: Int = (arg2.isEmpty) ? 0 : Int(arg2) ?? 0
                 return nthFunc(a, b)
             } else if let sub = firstMatch(matchSubNthOfType, text: one) {

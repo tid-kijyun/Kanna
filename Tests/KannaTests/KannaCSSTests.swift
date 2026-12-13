@@ -72,6 +72,8 @@ class KannaCSSTests: XCTestCase {
         ("div:nth-child(odd)", "//div[((count(preceding-sibling::*) + 1) >= 1) and ((((count(preceding-sibling::*) + 1)-1) mod 2) = 0)]"),
         ("div:nth-child(even)", "//div[((count(preceding-sibling::*) + 1) mod 2) = 0]"),
         ("div:nth-child(3n)", "//div[((count(preceding-sibling::*) + 1) mod 3) = 0]"),
+        ("div:nth-child(n)", "//div[((count(preceding-sibling::*) + 1) mod 1) = 0]"),
+        ("div:nth-child(n+3)", "//div[((count(preceding-sibling::*) + 1) >= 3) and ((((count(preceding-sibling::*) + 1)-3) mod 1) = 0)]"),
         ("div:nth-last-child(2)", "//div[count(following-sibling::*) = 1]"),
         ("div:nth-of-type(odd)", "//div[(position() >= 1) and (((position()-1) mod 2) = 0)]"),
         ("*:root", "//*[not(parent::*)]"),
