@@ -203,6 +203,25 @@ class KannaHTMLTests: XCTestCase {
         }
     }
 
+    func testNthChildCoefficients() throws {
+        let html = "<ul><li>1</li><li>2</li><li>3</li><li>4</li></ul>"
+        let doc = try HTML(html: html, encoding: .utf8)
+        let cases: [(selector: String, expected: [String])] = [
+            ("li:nth-child(n)", ["1", "2", "3", "4"]),
+            ("li:nth-child(n+3)", ["3", "4"]),
+            ("li:nth-child(0n+3)", ["3"]),
+            ("li:nth-child(-n+3)", ["1", "2", "3"]),
+            ("li:nth-last-child(n)", ["1", "2", "3", "4"]),
+            ("li:nth-last-child(n+3)", ["1", "2"]),
+            ("li:nth-last-child(0n+3)", ["2"]),
+            ("li:nth-last-child(-n+3)", ["2", "3", "4"])
+        ]
+
+        for (selector, expected) in cases {
+            XCTAssertEqual(doc.css(selector).compactMap { $0.text }, expected, selector)
+        }
+    }
+
     func testEscapeId() {
         let html = "<body><div id='my.id'>target</div><div>second</div><div>third</div></body>"
         guard let doc = try? HTML(html: html, encoding: .utf8),
@@ -333,6 +352,7 @@ extension KannaHTMLTests {
         [
             //("testHTML4", testHTML4),
             //("testInnerHTML", testInnerHTML),
+            ("testNthChildCoefficients", testNthChildCoefficients),
             ("testNSURL", testNSURL)
         ]
     }
