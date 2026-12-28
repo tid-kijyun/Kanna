@@ -40,11 +40,15 @@ class KannaTutorialsTests: XCTestCase {
         }
     }
 
-    func testParsingFromInternets() {
+    func testParsingFromInternets() throws {
+        #if os(Linux)
+        throw XCTSkip("Skip external HTTP requests on Linux due to a FoundationNetworking crash.")
+        #else
         let url = URL(string: "https://en.wikipedia.org/wiki/Cat")
         if let doc = try? HTML(url: url!, encoding: .utf8) {
             XCTAssert(doc.toHTML != nil)
         }
+        #endif
     }
 
     func testParsingFromEncoding() {
