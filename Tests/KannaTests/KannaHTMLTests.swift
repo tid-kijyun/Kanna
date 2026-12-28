@@ -25,9 +25,6 @@ SOFTWARE.
 import XCTest
 import Foundation
 import CoreFoundation
-#if os(Linux)
-import FoundationNetworking
-#endif
 @testable import Kanna
 
 class KannaHTMLTests: XCTestCase {
@@ -122,10 +119,10 @@ class KannaHTMLTests: XCTestCase {
         }
     }
 
-    func testNSURL() {
-        // Due to bugs, this test will fail on older versions of Swift for Linux.
-        // https://github.com/apple/swift-corelibs-foundation/pull/1499
-        #if !os(Linux) || swift(>=4.2)
+    func testNSURL() throws {
+        #if os(Linux)
+        throw XCTSkip("Skip external HTTP requests on Linux due to a FoundationNetworking crash.")
+        #else
         guard let url = URL(string: "https://en.wikipedia.org/wiki/Cat"),
               (try? HTML(url: url, encoding: .utf8)) != nil else {
             XCTAssert(false)
