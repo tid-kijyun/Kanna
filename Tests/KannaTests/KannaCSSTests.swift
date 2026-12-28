@@ -164,11 +164,20 @@ class KannaCSSTests: XCTestCase {
             XCTAssertThrowsError(try CSS.toXPath(css))
         }
     }
+
+    func testUnicodeAttributeRanges() throws {
+        let doc = try HTML(html: "<div title='🍎'><b>fruit</b></div><div title='e\u{301}'></div>", encoding: .utf8)
+        XCTAssertEqual(try CSS.toXPath("[title='🍎']"), "//*[@title = '🍎']")
+        XCTAssertEqual(doc.at_css("div[title='🍎'] > b")?.text, "fruit")
+        XCTAssertEqual(doc.css("div[title='e\u{301}']").count, 1)
+        XCTAssertEqual(doc.css("div:not([title='🍎'])").count, 1)
+    }
 }
 
 extension KannaCSSTests {
     static var allTests: [(String, (KannaCSSTests) -> () throws -> Void)] {
         [
+            ("testUnicodeAttributeRanges", testUnicodeAttributeRanges),
             ("testCSStoXPath", testCSStoXPath)
         ]
     }

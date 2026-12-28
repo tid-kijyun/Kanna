@@ -165,19 +165,17 @@ private let matchSubNthOfType = "nth-of-type\\((odd|even|\\d+)\\)"
 private let matchSubContains  = "contains\\([\"\'](.*?)[\"\']\\)"
 
 private func substringWithRangeAtIndex(_ result: AKTextCheckingResult, str: String, at: Int) -> String {
-    if result.numberOfRanges > at {
-        #if swift(>=4.0) || os(Linux)
-        let range = result.range(at: at)
-        #else
-        let range = result.rangeAt(at)
-        #endif
-        if range.length > 0 {
-            let startIndex = str.index(str.startIndex, offsetBy: range.location)
-            let endIndex = str.index(startIndex, offsetBy: range.length)
-            return String(str[startIndex..<endIndex])
-        }
+    guard at < result.numberOfRanges,
+          let range = Range(result.range(at: at), in: str) else {
+        return ""
     }
-    return ""
+    return String(str[range])
+}
+
+private func consumeMatch(_ result: AKTextCheckingResult, in str: inout String) -> Bool {
+    guard let range = Range(result.range, in: str) else { return false }
+    str.removeSubrange(..<range.upperBound)
+    return true
 }
 
 private func escapeCSS(_ text: String) -> String {
@@ -189,9 +187,7 @@ private func getElement(_ str: inout String, skip: Bool = true) -> String {
         let (text, text2) = (escapeCSS(substringWithRangeAtIndex(result, str: str, at: 1)),
                              escapeCSS(substringWithRangeAtIndex(result, str: str, at: 5)))
 
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return "*" }
 
         // tag with namespace
         if !text.isEmpty && !text2.isEmpty {
@@ -210,9 +206,7 @@ private func getClassId(_ str: inout String, skip: Bool = true) -> String? {
     if let result = firstMatch(matchClassId, text: str) {
         let (attr, text) = (escapeCSS(substringWithRangeAtIndex(result, str: str, at: 1)),
                             escapeCSS(substringWithRangeAtIndex(result, str: str, at: 2)))
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return nil }
 
         if attr.hasPrefix("#") {
             return "@id = '\(text)'"
@@ -229,9 +223,7 @@ private func getAttribute(_ str: inout String, skip: Bool = true) -> String? {
                                   substringWithRangeAtIndex(result, str: str, at: 2),
                                   escapeCSS(substringWithRangeAtIndex(result, str: str, at: 3).replacingOccurrences(of: "[\'\"](.*)[\'\"]", with: "$1", options: .regularExpression, range: nil)))
 
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return nil }
 
         switch expr {
         case "!=":
@@ -251,9 +243,7 @@ private func getAttribute(_ str: inout String, skip: Bool = true) -> String? {
         }
     } else if let result = firstMatch(matchAttr1, text: str) {
         let atr = substringWithRangeAtIndex(result, str: str, at: 1)
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return nil }
 
         return "@\(atr)"
     } else if str.hasPrefix("[") {
@@ -263,9 +253,7 @@ private func getAttribute(_ str: inout String, skip: Bool = true) -> String? {
         return "not(\(attr))"
     } else if let result = firstMatch(matchPseudo, text: str) {
         let one = substringWithRangeAtIndex(result, str: str, at: 1)
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return nil }
 
         switch one {
         case "first-child":
@@ -329,22 +317,12 @@ private func getAttribute(_ str: inout String, skip: Bool = true) -> String? {
 private func getAttrNot(_ str: inout String, skip: Bool = true) -> String? {
     if let result = firstMatch(matchAttrN, text: str) {
         var one = substringWithRangeAtIndex(result, str: str, at: 1)
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return nil }
 
         if let attr = getAttribute(&one, skip: false) {
             return attr
         } else if let sub = firstMatch(matchElement, text: one) {
-            #if swift(>=4.0) || os(Linux)
-            let range = sub.range(at: 1)
-            #else
-            let range = sub.rangeAt(1)
-            #endif
-            let startIndex = one.index(one.startIndex, offsetBy: range.location)
-            let endIndex   = one.index(startIndex, offsetBy: range.length)
-
-            let elem = one[startIndex ..< endIndex]
+            let elem = substringWithRangeAtIndex(sub, str: one, at: 1)
             return "self::\(elem)"
         } else if let attr = getClassId(&one) {
             return attr
@@ -356,9 +334,7 @@ private func getAttrNot(_ str: inout String, skip: Bool = true) -> String? {
 private func genCombinator(_ str: inout String, skip: Bool = true) -> String? {
     if let result = firstMatch(matchCombinator, text: str) {
         let one = substringWithRangeAtIndex(result, str: str, at: 1)
-        if skip {
-            str = String(str[str.index(str.startIndex, offsetBy: result.range.length)..<str.endIndex])
-        }
+        if skip && !consumeMatch(result, in: &str) { return nil }
 
         switch one {
         case ">":

@@ -121,11 +121,22 @@ class KannaXMLTests: XCTestCase {
     	XCTAssert(relationship0["Id"] == "rId3")
     	XCTAssert(relationship1["Id"] == "rId2")
     }
+
+    func testXPathNamespaceAxisExcludesTemporaryNodes() throws {
+        let doc = try XML(xml: "<r xmlns:p='urn:test'><p:x id='a'>text</p:x></r>", encoding: .utf8)
+        XCTAssertNil(doc.at_xpath("/r/namespace::*"))
+        XCTAssertEqual(doc.xpath("count(/r/namespace::p)").numberValue, 1)
+        let mixed = doc.xpath("/r/namespace::* | //p:x | //p:x/@id | //p:x/text()")
+        XCTAssertEqual(mixed.count, 3)
+        XCTAssertEqual(mixed.compactMap { $0.text }.sorted(), ["a", "text", "text"])
+        XCTAssertEqual(doc.namespaceDictionary?["p"], "urn:test")
+    }
 }
 
 extension KannaXMLTests {
     static var allTests: [(String, (KannaXMLTests) -> () throws -> Void)] {
         [
+            ("testXPathNamespaceAxisExcludesTemporaryNodes", testXPathNamespaceAxisExcludesTemporaryNodes),
             //("testXml", testXml),
             ("testXmlThrows", testXmlThrows)
         ]

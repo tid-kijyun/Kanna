@@ -300,7 +300,7 @@ public enum XPathObject {
 }
 
 extension XPathObject {
-    init(document: XMLDocument?, docPtr: xmlDocPtr, object: xmlXPathObject) {
+    init(document: LibxmlDocument, object: xmlXPathObject) {
         switch object.type {
         case XPATH_NODESET:
             guard let nodeSet = object.nodesetval, nodeSet.pointee.nodeNr != 0, let nodeTab = nodeSet.pointee.nodeTab else {
@@ -311,11 +311,12 @@ extension XPathObject {
             var nodes: [XMLElement] = []
             let size = Int(nodeSet.pointee.nodeNr)
             for i in 0 ..< size {
-                let node: xmlNodePtr = nodeTab[i]!
-                let htmlNode = libxmlHTMLNode(document: document, docPtr: docPtr, node: node)
-                nodes.append(htmlNode)
+                // Namespace-axis entries belong to the temporary XPath result,
+                // not the document. They cannot outlive xmlXPathFreeObject.
+                guard let node = nodeTab[i], node.pointee.type != XML_NAMESPACE_DECL else { continue }
+                nodes.append(libxmlHTMLNode.wrap(node, in: document))
             }
-            self = .NodeSet(nodeset: XMLNodeSet(nodes: nodes))
+            self = nodes.isEmpty ? .none : .NodeSet(nodeset: XMLNodeSet(nodes: nodes))
             return
         case XPATH_BOOLEAN:
             self = .Bool(bool: object.boolval != 0)
