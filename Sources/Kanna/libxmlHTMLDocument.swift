@@ -140,12 +140,30 @@ extension String.Encoding {
     }
 }
 
+// All paths to a native node share a wrapper. Only callers and descendants
+// retain it, so neither the lookup table nor the document creates a cycle.
+struct WeakNode {
+    weak var value: libxmlHTMLNode?
+}
+
+protocol LibxmlDocument: XMLDocument {
+    var docPtr: xmlDocPtr? { get }
+    var nodes: [xmlNodePtr: WeakNode] { get set }
+}
+
+extension LibxmlDocument {
+    var rootNode: libxmlHTMLNode? {
+        guard let root = xmlDocGetRootElement(docPtr) else { return nil }
+        return libxmlHTMLNode.wrap(root, in: self)
+    }
+}
+
 /*
  libxmlHTMLDocument
  */
-final class libxmlHTMLDocument: HTMLDocument {
-    private var docPtr: htmlDocPtr?
-    private var rootNode: XMLElement?
+final class libxmlHTMLDocument: HTMLDocument, LibxmlDocument {
+    private(set) var docPtr: xmlDocPtr?
+    var nodes: [xmlNodePtr: WeakNode] = [:]
     private var html: String
     private var url: String?
     private var encoding: String.Encoding
@@ -225,11 +243,11 @@ final class libxmlHTMLDocument: HTMLDocument {
             )
         }
         
-        guard let docPtr = docPtr else {
+        guard docPtr != nil else {
             throw ParseError.EncodingMismatch
         }
         
-        rootNode = try libxmlHTMLNode(document: self, docPtr: docPtr)
+        guard xmlDocGetRootElement(docPtr) != nil else { throw ParseError.Empty }
     }
     
     deinit {
@@ -254,9 +272,9 @@ final class libxmlHTMLDocument: HTMLDocument {
 /*
  libxmlXMLDocument
  */
-final class libxmlXMLDocument: XMLDocument {
-    private var docPtr: xmlDocPtr?
-    private var rootNode: XMLElement?
+final class libxmlXMLDocument: LibxmlDocument {
+    private(set) var docPtr: xmlDocPtr?
+    var nodes: [xmlNodePtr: WeakNode] = [:]
     private var xml: String
     private var url: String?
     private var encoding: String.Encoding
@@ -340,7 +358,7 @@ final class libxmlXMLDocument: XMLDocument {
             throw ParseError.EncodingMismatch
         }
         
-        rootNode = try libxmlHTMLNode(document: self, docPtr: docPtr!)
+        guard xmlDocGetRootElement(docPtr) != nil else { throw ParseError.Empty }
     }
     
     deinit {
@@ -360,7 +378,7 @@ final class libxmlXMLDocument: XMLDocument {
 }
 
 struct XPath {
-    private let doc: XMLDocument
+    private let doc: LibxmlDocument
     private var docPtr: xmlDocPtr
     private var nodePtr: xmlNodePtr?
     private var isRoot: Bool {
@@ -368,7 +386,7 @@ struct XPath {
         return xmlDocGetRootElement(docPtr) == nodePtr
     }
     
-    init(doc: XMLDocument, docPtr: xmlDocPtr, nodePtr: xmlNodePtr? = nil) {
+    init(doc: LibxmlDocument, docPtr: xmlDocPtr, nodePtr: xmlNodePtr? = nil) {
         self.doc = doc
         self.docPtr = docPtr
         self.nodePtr = nodePtr
@@ -392,7 +410,7 @@ struct XPath {
         guard let result = xmlXPathEvalExpression(adoptXpath(xpath), ctxt) else { return .none }
         defer { xmlXPathFreeObject(result) }
         
-        return XPathObject(document: doc, docPtr: docPtr, object: result.pointee)
+        return XPathObject(document: doc, object: result.pointee)
     }
     
     func css(_ selector: String, namespaces: [String: String]? = nil) -> XPathObject {

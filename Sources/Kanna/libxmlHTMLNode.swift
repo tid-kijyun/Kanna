@@ -90,8 +90,12 @@ final class libxmlHTMLNode: XMLElement {
         get { text }
         set {
             if let newValue = newValue {
-                let v = escape(newValue)
-                xmlNodeSetContent(nodePtr, v)
+                // xmlNodeSetContent frees the previous children. Preserve any
+                // child with a live wrapper (including retained descendants).
+                if nodePtr.pointee.type == XML_ELEMENT_NODE || nodePtr.pointee.type == XML_ATTRIBUTE_NODE {
+                    detachReferencedChildren()
+                }
+                xmlNodeSetContent(nodePtr, escape(newValue))
             }
         }
     }
@@ -112,7 +116,7 @@ final class libxmlHTMLNode: XMLElement {
         var child = nodePtr.pointee.children
         while let current = child {
             if current.pointee.type == XML_ELEMENT_NODE {
-                result.append(libxmlHTMLNode(document: doc, docPtr: docPtr, node: current))
+                result.append(Self.wrap(current, in: doc))
             }
             child = current.pointee.next
         }
@@ -127,14 +131,13 @@ final class libxmlHTMLNode: XMLElement {
         node(from: xmlPreviousElementSibling(nodePtr))
     }
 
-    private weak var weakDocument: XMLDocument?
-    private var document: XMLDocument?
-    private var docPtr: htmlDocPtr
-    private var nodePtr: xmlNodePtr
-    private var isUnlinked = false
-    private var doc: XMLDocument? {
-        weakDocument ?? document
-    }
+    private var doc: LibxmlDocument
+    private var docPtr: xmlDocPtr? { doc.docPtr }
+    private let nodePtr: xmlNodePtr
+    // Retaining the immediate parent keeps the entire path to a detached
+    // root alive. Only the wrapper for that root owns the native tree.
+    private var parentNode: libxmlHTMLNode?
+    private var ownsTree = false
 
     subscript(attributeName: String) -> String? {
         get {
@@ -185,88 +188,155 @@ final class libxmlHTMLNode: XMLElement {
         return result
     }
 
-    init(document: XMLDocument?, docPtr: xmlDocPtr) throws {
-        self.weakDocument = document
-        self.docPtr       = docPtr
-        guard let nodePtr = xmlDocGetRootElement(docPtr) else {
-            // Error handling is omitted, and will be added if necessary in the future.
-            // e.g: if let error = xmlGetLastError(), error.pointee.code == XML_ERR_DOCUMENT_EMPTY.rawValue
-            throw ParseError.Empty
-        }
-        self.nodePtr = nodePtr
+    private init(_ ptr: xmlNodePtr, document: LibxmlDocument, parent: libxmlHTMLNode?) {
+        nodePtr = ptr
+        doc = document
+        parentNode = parent
+        document.nodes[ptr] = WeakNode(value: self)
     }
 
-    init(document: XMLDocument?, docPtr: xmlDocPtr, node: xmlNodePtr) {
-        self.document = document
-        self.docPtr   = docPtr
-        self.nodePtr  = node
+    static func wrap(_ ptr: xmlNodePtr, in document: LibxmlDocument) -> libxmlHTMLNode {
+        if let existing = document.nodes[ptr]?.value { return existing }
+
+        var parent: libxmlHTMLNode?
+        if let ancestor = ptr.pointee.parent, ancestor.pointee.type != XML_DOCUMENT_NODE,
+           ancestor.pointee.type != XML_HTML_DOCUMENT_NODE {
+            parent = wrap(ancestor, in: document)
+        }
+        return libxmlHTMLNode(ptr, document: document, parent: parent)
     }
 
     deinit {
-         if isUnlinked {
-             xmlFreeNode(nodePtr)
-         }
-     }
+        doc.nodes[nodePtr] = nil
+        if ownsTree { xmlFreeNode(nodePtr) }
+    }
 
     // MARK: Searchable
     func xpath(_ xpath: String, namespaces: [String: String]? = nil) -> XPathObject {
-        guard let doc = doc else { return .none }
+        guard let docPtr = docPtr else { return .none }
         return XPath(doc: doc, docPtr: docPtr, nodePtr: nodePtr).xpath(xpath, namespaces: namespaces)
     }
 
     func css(_ selector: String, namespaces: [String: String]? = nil) -> XPathObject {
-        guard let doc = doc else { return .none }
+        guard let docPtr = docPtr else { return .none }
         return XPath(doc: doc, docPtr: docPtr, nodePtr: nodePtr).css(selector, namespaces: namespaces)
     }
 
     func addPrevSibling(_ node: XMLElement) {
-        guard let node = node as? libxmlHTMLNode else {
-            return
-        }
-        xmlAddPrevSibling(nodePtr, node.nodePtr)
-        node.isUnlinked = false
+        insert(node, at: .before)
     }
 
     func addNextSibling(_ node: XMLElement) {
-        guard let node = node as? libxmlHTMLNode else {
-            return
-        }
-        xmlAddNextSibling(nodePtr, node.nodePtr)
-        node.isUnlinked = false
+        insert(node, at: .after)
     }
 
     func addChild(_ node: XMLElement) {
-        guard let node = node as? libxmlHTMLNode else {
+        insert(node, at: .child)
+    }
+
+    private enum Position { case before, after, child }
+
+    private func isAncestor(of node: libxmlHTMLNode) -> Bool {
+        var ancestor: libxmlHTMLNode? = node
+        while let current = ancestor {
+            if current === self { return true }
+            ancestor = current.parentNode
+        }
+        return false
+    }
+
+    private func insert(_ element: XMLElement, at position: Position) {
+        guard let node = element as? libxmlHTMLNode, node !== self,
+              let parent = position == .child ? self : parentNode,
+              parent.nodePtr.pointee.type == XML_ELEMENT_NODE,
+              !node.isAncestor(of: parent) else { return }
+
+        switch node.nodePtr.pointee.type {
+        case XML_ELEMENT_NODE, XML_TEXT_NODE, XML_CDATA_SECTION_NODE, XML_COMMENT_NODE, XML_PI_NODE:
+            break
+        default:
             return
         }
-        xmlUnlinkNode(node.nodePtr)
-        xmlAddChild(nodePtr, node.nodePtr)
-        node.isUnlinked = false
+
+        if node.doc !== doc {
+            guard node.adopt(into: doc, parent: parent) else { return }
+        } else {
+            node.detach()
+        }
+
+        // The xmlAdd* functions can merge and free an incoming text node.
+        // Insert a placeholder and swap it out to preserve the node's identity.
+        let isText = node.nodePtr.pointee.type == XML_TEXT_NODE
+        guard let incoming = isText ? xmlNewDocComment(docPtr, "") : node.nodePtr else { return }
+        let result: xmlNodePtr?
+        switch position {
+        case .child: result = xmlAddChild(nodePtr, incoming)
+        case .before: result = xmlAddPrevSibling(nodePtr, incoming)
+        case .after: result = xmlAddNextSibling(nodePtr, incoming)
+        }
+        if isText {
+            defer { xmlFreeNode(incoming) }
+            guard result != nil, xmlReplaceNode(incoming, node.nodePtr) != nil else {
+                xmlUnlinkNode(incoming)
+                return
+            }
+        }
+        guard result != nil else { return }
+        node.parentNode = parent
+        node.ownsTree = false
+    }
+
+    private func adopt(into destination: LibxmlDocument, parent: libxmlHTMLNode) -> Bool {
+        let source = doc
+        // Adoption transfers dictionary-backed names and namespace bindings
+        // as well as updating the native document of every descendant.
+        guard xmlDOMWrapAdoptNode(nil, source.docPtr, nodePtr, destination.docPtr, parent.nodePtr, 0) == 0 else {
+            return false
+        }
+        let moved = source.nodes.values.compactMap { $0.value }.filter { isAncestor(of: $0) }
+        for wrapper in moved {
+            source.nodes[wrapper.nodePtr] = nil
+            wrapper.doc = destination
+            destination.nodes[wrapper.nodePtr] = WeakNode(value: wrapper)
+        }
+        parentNode = nil
+        ownsTree = true
+        return true
     }
 
     func removeChild(_ node: XMLElement) {
-        guard let node = node as? libxmlHTMLNode else {
-            return
+        guard let node = node as? libxmlHTMLNode, node.doc === doc else { return }
+        node.detach()
+    }
+
+    private func detach() {
+        guard nodePtr.pointee.parent != nil else { return }
+        xmlUnlinkNode(nodePtr)
+        if nodePtr.pointee.type == XML_ELEMENT_NODE {
+            // The previous parent may own an inherited namespace declaration.
+            xmlReconciliateNs(docPtr, nodePtr)
         }
-        xmlUnlinkNode(node.nodePtr)
-        node.isUnlinked = true
+        parentNode = nil
+        ownsTree = true
+    }
+
+    private func detachReferencedChildren() {
+        var child = nodePtr.pointee.children
+        while let current = child {
+            child = current.pointee.next
+            doc.nodes[current]?.value?.detach()
+        }
     }
 
     func cloneNode(deep: Bool) -> XMLElement? {
-        guard let newNode = xmlCopyNode(nodePtr, deep ? 1 : 2) else {
-            return nil
-        }
-        let cloned = libxmlHTMLNode(document: doc, docPtr: docPtr, node: newNode)
-        cloned.isUnlinked = true
+        guard let copy = xmlDocCopyNode(nodePtr, docPtr, deep ? 1 : 2) else { return nil }
+        let cloned = Self.wrap(copy, in: doc)
+        cloned.ownsTree = true
         return cloned
     }
 
     private func node(from ptr: xmlNodePtr?) -> XMLElement? {
-        guard let doc = doc, let nodePtr = ptr else {
-            return nil
-        }
-
-        return libxmlHTMLNode(document: doc, docPtr: docPtr, node: nodePtr)
+        ptr.map { Self.wrap($0, in: doc) }
     }
 }
 

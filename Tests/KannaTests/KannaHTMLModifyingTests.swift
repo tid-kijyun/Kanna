@@ -101,11 +101,84 @@ class KannaHTMLModifyingTests: XCTestCase {
         XCTAssertNotNil(doc.at_css("h1"))
         XCTAssertEqual(doc.at_css("h1")?.text, "Title")
     }
+
+    func testClonedDescendantsKeepTheirTreeAlive() throws {
+        let doc = try HTML(html: "<div><p>A</p><p>B</p></div>", encoding: .utf8)
+        let div = try XCTUnwrap(doc.at_css("div"))
+        let first = try XCTUnwrap(div.cloneNode()?.children.first)
+        let second = try XCTUnwrap(div.cloneNode()?.at_xpath("./p[2]"))
+        let sibling = try XCTUnwrap(div.cloneNode()?.at_css("p")?.nextSibling)
+
+        XCTAssertEqual(first.text, "A")
+        XCTAssertEqual(first.parent?.children.count, 2)
+        XCTAssertEqual(second.previousSibling?.text, "A")
+        XCTAssertEqual(sibling.parent?.at_css("p")?.text, "A")
+    }
+
+    func testRemovedDescendantAndReattachmentThroughAnotherReference() throws {
+        let doc = try HTML(html: "<div><p><b>A</b></p><hr></div>", encoding: .utf8)
+        let div = try XCTUnwrap(doc.at_css("div"))
+        let bold = try XCTUnwrap(doc.at_css("b"))
+        let hr = try XCTUnwrap(doc.at_css("hr"))
+        let p = try XCTUnwrap(div.children.first)
+        div.removeChild(try XCTUnwrap(doc.at_css("p")))
+        XCTAssertNil(p.parent)
+        XCTAssertEqual(bold.parent?.text, "A")
+        hr.addNextSibling(try XCTUnwrap(bold.parent))
+        XCTAssertEqual(p.parent?.tagName, "div")
+        XCTAssertEqual(div.children.map { $0.tagName }, ["hr", "p"])
+        XCTAssertEqual(doc.at_css("b")?.text, "A")
+    }
+
+    func testMovedChildKeepsDestinationAlive() throws {
+        weak var source: HTMLDocument?
+        weak var destination: HTMLDocument?
+        func move() throws -> Kanna.XMLElement {
+            let src = try HTML(html: "<div><p><b>A</b></p></div>", encoding: .utf8)
+            let dst = try HTML(html: "<main><div></div></main>", encoding: .utf8)
+            source = src
+            destination = dst
+            var p = try XCTUnwrap(src.at_css("p"))
+            let b = try XCTUnwrap(p.at_css("b"))
+            p.parent = try XCTUnwrap(dst.at_css("div"))
+            XCTAssertNil(src.at_css("p"))
+            XCTAssertEqual(dst.at_css("p")?.text, "A")
+            return b
+        }
+        var child: Kanna.XMLElement? = try move()
+        XCTAssertNil(source)
+        XCTAssertNotNil(destination)
+        XCTAssertEqual(child?.parent?.parent?.tagName, "div")
+        XCTAssertEqual(child?.at_xpath("../b")?.text, "A")
+        child = nil
+        XCTAssertNil(destination)
+    }
+
+    func testReplacingElementContentPreservesReferencedChildren() throws {
+        let doc = try HTML(html: "<div>first<p><b>old</b></p>last</div>", encoding: .utf8)
+        var div = try XCTUnwrap(doc.at_css("div"))
+        let first = try XCTUnwrap(div.at_xpath("./text()[1]"))
+        let bold = try XCTUnwrap(div.at_css("b"))
+        div.content = "new & updated"
+        XCTAssertEqual(div.text, "new & updated")
+        XCTAssertTrue(div.children.isEmpty)
+        XCTAssertEqual(first.text, "first")
+        XCTAssertNil(first.parent)
+        XCTAssertEqual(bold.text, "old")
+        XCTAssertNil(bold.parent?.parent)
+        var paragraph = try XCTUnwrap(bold.parent)
+        paragraph.parent = div
+        XCTAssertEqual(div.at_css("b")?.text, "old")
+    }
 }
 
 extension KannaHTMLModifyingTests {
     static var allTests: [(String, (KannaHTMLModifyingTests) -> () throws -> Void)] {
         [
+            ("testClonedDescendantsKeepTheirTreeAlive", testClonedDescendantsKeepTheirTreeAlive),
+            ("testRemovedDescendantAndReattachmentThroughAnotherReference", testRemovedDescendantAndReattachmentThroughAnotherReference),
+            ("testMovedChildKeepsDestinationAlive", testMovedChildKeepsDestinationAlive),
+            ("testReplacingElementContentPreservesReferencedChildren", testReplacingElementContentPreservesReferencedChildren),
             ("testHTML_MovingNode", testHTML_MovingNode)
         ]
     }

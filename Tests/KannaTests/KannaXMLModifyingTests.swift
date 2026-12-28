@@ -53,11 +53,68 @@ class KannaXMLModifyingTests: XCTestCase {
             XCTAssert(doc.at_css("all_item")!.toXML == modifyNextXML)
         }
     }
+
+    func testMovingSiblingsAcrossDocumentsRetainsDescendants() throws {
+        let dst = try XML(xml: "<root><marker/></root>", encoding: .utf8)
+        let marker = try XCTUnwrap(dst.at_xpath("//marker"))
+        func move() throws -> Kanna.XMLElement {
+            let src = try XML(xml: "<src xmlns:p='urn:test'><a><p:x id='1'>A</p:x></a><b>B</b></src>", encoding: .utf8)
+            let x = try XCTUnwrap(src.at_xpath("//p:x"))
+            marker.addPrevSibling(try XCTUnwrap(src.at_xpath("//a")))
+            marker.addNextSibling(try XCTUnwrap(src.at_xpath("//b")))
+            XCTAssertEqual(src.xpath("/src/*").count, 0)
+            return x
+        }
+        let x = try move()
+        XCTAssertEqual(dst.xpath("/root/*").map { $0.tagName }, ["a", "marker", "b"])
+        XCTAssertEqual(x["id"], "1")
+        XCTAssertEqual(x.at_xpath("../../b")?.text, "B")
+        XCTAssertEqual(dst.at_xpath("//p:x", namespaces: ["p": "urn:test"])?.text, "A")
+    }
+
+    func testReplacingDocumentContentKeepsDetachedDescendants() throws {
+        var doc = try XML(xml: "<root xmlns:p='urn:test'><group><p:x>old</p:x></group></root>", encoding: .utf8)
+        let x = try XCTUnwrap(doc.at_xpath("//p:x"))
+        doc.content = "new"
+        XCTAssertEqual(doc.text, "new")
+        XCTAssertNil(doc.at_xpath("//group"))
+        XCTAssertEqual(x.text, "old")
+        XCTAssertEqual(x.parent?.tagName, "group")
+        XCTAssertNil(x.parent?.parent)
+        XCTAssertEqual(x.parent?.at_xpath("./p:x")?.text, "old")
+    }
+
+    func testMovingTextAndCommentKeepsExistingReferences() throws {
+        let dst = try XML(xml: "<root>A</root>", encoding: .utf8)
+        let root = try XCTUnwrap(dst.at_xpath("/root"))
+        let first = try XCTUnwrap(root.at_xpath("text()"))
+        func move() throws -> (Kanna.XMLElement, Kanna.XMLElement) {
+            let src = try XML(xml: "<src>B<!--note--></src>", encoding: .utf8)
+            var text = try XCTUnwrap(src.at_xpath("/src/text()"))
+            let comment = try XCTUnwrap(src.at_xpath("/src/comment()"))
+            text.parent = root
+            text.addNextSibling(comment)
+            XCTAssertNil(src.at_xpath("/src/node()"))
+            return (text, comment)
+        }
+        let (second, comment) = try move()
+        XCTAssertEqual(root.toXML, "<root>AB<!--note--></root>")
+        XCTAssertEqual(first.text, "A")
+        XCTAssertEqual(second.text, "B")
+        XCTAssertEqual(second.parent?.tagName, "root")
+        XCTAssertEqual(comment.text, "note")
+        first.addPrevSibling(second)
+        XCTAssertEqual(root.text, "BA")
+        XCTAssertEqual(second.text, "B")
+    }
 }
 
 extension KannaXMLModifyingTests {
     static var allTests: [(String, (KannaXMLModifyingTests) -> () throws -> Void)] {
         [
+            ("testMovingTextAndCommentKeepsExistingReferences", testMovingTextAndCommentKeepsExistingReferences),
+            ("testMovingSiblingsAcrossDocumentsRetainsDescendants", testMovingSiblingsAcrossDocumentsRetainsDescendants),
+            ("testReplacingDocumentContentKeepsDetachedDescendants", testReplacingDocumentContentKeepsDetachedDescendants),
             ("testXML_MovingNode", testXML_MovingNode)
         ]
     }
